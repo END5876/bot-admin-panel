@@ -874,6 +874,14 @@ details.disclosure[open] > summary svg.ic { transform: rotate(90deg); }
 .join-inline { flex: 0 1 300px; min-width: 200px; }
 .wake-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; }
 .wake-row .select { flex: 1 1 200px; width: auto; max-width: 320px; }
+.rec-guild { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.rec-guild > .row { padding: 0; }
+.rec-guild .rows .row { padding: 6px 0; }
+.rec-guild .rows .progress { margin-top: 4px; max-width: 420px; }
+.rec-start { flex-wrap: wrap; align-items: center; }
+.rec-start .select { flex: 1 1 220px; }
+.rec-target-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-faint); white-space: nowrap; }
+.rec-target { width: 80px; }
 .enqueue-panel { margin-top: 14px; display: grid; gap: 10px; }
 .enqueue-list { max-height: 52dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .enqueue-list .row { padding: 9px 14px; }

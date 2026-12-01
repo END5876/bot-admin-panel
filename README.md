@@ -99,4 +99,4 @@ npm run check    # 語法、lint、測試（CI 也跑這些，另外建置映像
 - 請求標頭 `x-admin-source`：面板看到的使用者來源（URL 編碼），只用來寫 log。
 - 回應標頭 `x-admin-audit`：這次做了哪些變更（base64url 編碼的 JSON 字串陣列），面板寫進操作紀錄；請求失敗時不帶。
 - `features`：頁面代號 `overview`、`responses`、`prompts`、`ai`、`usage`、`voice`、`tts`、`notify`、`status`、`maintenance`、`logs`，
-  以及頁面內的選用功能 `voice:join`（加入／離開語音頻道）、`voice:wakeWord`（喚醒詞監聽）、`maintenance:backup`（設定備份）。
+  以及頁面內的選用功能 `voice:join`（加入／離開語音頻道）、`voice:wakeWord`（喚醒詞監聽）、`voice:recording`（分軌錄音）、`maintenance:backup`（設定備份）。

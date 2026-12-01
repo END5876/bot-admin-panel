@@ -1,9 +1,9 @@
-// 語音與音樂：自動加入語音頻道、加入／離開語音頻道、喚醒詞監聽、點歌與播放控制、閒置自動停止
+// 語音與音樂：自動加入語音頻道、分軌錄音、加入／離開語音頻道、喚醒詞監聽、點歌與播放控制、閒置自動停止
 // 播放控制的邏輯與 Discord 控制面板按鈕相同，操作後 Discord 上的面板與網頁播放器都會同步更新。
 
 import { fill, h, icon, setVar } from '../dom.js';
 import { api, qs, seg } from '../api.js';
-import { fmtClock, fmtInt } from '../format.js';
+import { fmtClock, fmtDuration, fmtInt } from '../format.js';
 import {
   avatar, card, confirmDialog, emptyState, errorState, freshness, loadingState, openModal, segmented, selectEl, statusBadge,
   switchControl, toast, toastError, withBusy,
@@ -36,6 +36,9 @@ export default function mountVoice(root, ctx) {
   let data = null;
   let fetchedAt = 0;
   const autoJoinSlot = h('div');
+  const recSlot = h('div');
+  let recSig = '';
+  let recEditing = false; // 正在填開始錄音的表單：輪詢時不要蓋掉
   const guildSlot = h('div', { class: 'page' });
   const idleSlot = h('div');
   const cards = new Map(); // guildId → { sig, el, update }
@@ -75,9 +78,125 @@ export default function mountVoice(root, ctx) {
   }
 
   function render() {
-    if (!autoJoinSlot.isConnected) root.replaceChildren(fresh.banner, autoJoinSlot, guildSlot, idleSlot);
+    if (!autoJoinSlot.isConnected) root.replaceChildren(fresh.banner, autoJoinSlot, recSlot, guildSlot, idleSlot);
     renderAutoJoin();
+    renderRecording();
     renderGuilds();
+  }
+
+  // ── 分軌錄音 ─────────────────────────────────────────────
+  // Bot 在語音頻道期間錄每個人，每人錄滿目標分鐘數的有效聲音就停；檔案留在 Bot 的 data/recordings/，到主機上拿
+  const REC_STATE = { done: ['good', '錄滿'], recording: ['warn', '錄音中'], away: ['neutral', '不在頻道'] };
+  const minutes = (sec) => `${(sec / 60).toFixed(1)} 分`;
+
+  function renderRecording(force = false) {
+    if (!ctx.has('voice:recording')) { recSlot.replaceChildren(); return; }
+    const sig = JSON.stringify([data.guilds.map((g) => [g.id, g.name, !!g.voice, g.recording, g.recordingPersistent]), fresh.stale]);
+    if (!force && (sig === recSig || recEditing)) return;
+    recSig = sig;
+    recEditing = false;
+
+    const recording = data.guilds.filter((g) => g.recording);
+    const startable = data.guilds.filter((g) => g.voice && !g.recording);
+    const sections = recording.map(recordingSection);
+
+    let startForm = null;
+    if (startable.length) {
+      const sel = selectEl({
+        options: startable.map((g) => ({ value: g.id, label: `${g.name}・${g.voice.channelName ?? '語音頻道'}` })),
+        value: startable.length === 1 ? startable[0].id : '',
+        placeholder: startable.length === 1 ? null : '選擇伺服器…',
+        ariaLabel: '要錄音的伺服器',
+      });
+      const target = h('input', {
+        class: 'input rec-target', type: 'number', min: '1', max: '600', step: '1', placeholder: '60',
+        'aria-label': '每人錄幾分鐘有效聲音',
+      });
+      const btn = h('button', { type: 'button', class: 'btn btn-primary', disabled: !sel.value }, icon('mic', 'ic-sm'), '開始錄音');
+      const mark = () => { recEditing = true; btn.disabled = !sel.value; };
+      sel.addEventListener('change', mark);
+      target.addEventListener('input', mark);
+      btn.addEventListener('click', async () => {
+        const g = startable.find((x) => x.id === sel.value);
+        const ok = await withBusy(btn, () => api.post(`/api/voice/${seg(sel.value)}/recording`, {
+          action: 'start', targetMin: target.value ? Number(target.value) : undefined,
+        }));
+        if (!ok) return;
+        toast(`已開始錄「${g?.name}」語音頻道裡的每個人`);
+        await load();
+        renderRecording(true);
+      });
+      startForm = h('div', { class: 'field' },
+        h('span', { class: 'field-label' }, '開始錄音'),
+        h('div', { class: 'add-inline rec-start' }, sel, h('label', { class: 'rec-target-label' }, '每人', target, '分鐘'), btn),
+      );
+    } else if (!recording.length) {
+      startForm = emptyState('Bot 加入語音頻道後才能開始錄音。', 'mic');
+    }
+
+    recSlot.replaceChildren(card({
+      title: '分軌錄音',
+      iconName: 'mic',
+      actions: recording.length ? [statusBadge('warn', `${recording.length} 個伺服器錄音中`)] : [],
+      body: h('div', { class: 'form' }, ...sections, startForm),
+      note: '錄語音頻道裡的每個人，每人錄滿就停。檔案在 Bot 的 data/recordings/。',
+      more: '只存有講話的部分（靜音直接去掉）。有效聲音不含靜音和爆音；沒填分鐘數用 Bot 的預設值（VOICE_RECORD_TARGET_MIN）。Bot 離開頻道時暫停，回到頻道後接著錄；重新啟動也會接著錄。',
+    }));
+  }
+
+  function recordingSection(g) {
+    const r = g.recording;
+    const days = fmtDuration((Date.now() - r.startedAt) / 1000);
+    const [kind, text] = fresh.stale ? ['neutral', '未知'] : r.attached ? ['good', '錄音中'] : ['warn', '暫停中'];
+    const done = r.users.filter((u) => u.state === 'done').length;
+
+    const stopBtn = h('button', { type: 'button', class: 'btn btn-sm btn-danger' }, icon('stop', 'ic-sm'), '結束錄音');
+    stopBtn.addEventListener('click', async () => {
+      const notDone = r.users.filter((u) => u.state !== 'done').length;
+      const ok = await confirmDialog({
+        title: `結束「${g.name}」的錄音？`,
+        message: notDone ? `還有 ${notDone} 個人沒錄滿，結束後就不會再錄。已錄的檔案會留著。` : '每個人都錄滿了。',
+        confirmText: '結束錄音',
+        danger: true,
+      });
+      if (!ok) return;
+      let res = null;
+      const done = await withBusy(stopBtn, async () => {
+        res = await api.post(`/api/voice/${seg(g.id)}/recording`, { action: 'stop' });
+      });
+      if (!done) return;
+      toast(res?.files ? `錄音已結束：${res.files} 個檔案在 ${res.folder}` : '錄音已結束，沒有錄到任何聲音');
+      await load();
+      renderRecording(true);
+    });
+
+    const rows = r.users.map((u) => {
+      const track = h('div', { class: 'progress-track' }, h('span'));
+      setVar(track, '--w', `${Math.min(100, (u.effectiveSec / r.targetSec) * 100)}%`);
+      const [k, t] = REC_STATE[u.state] ?? ['neutral', u.state];
+      return h('div', { class: 'row' },
+        h('div', { class: 'row-main' },
+          h('div', { class: 'row-title' }, u.name),
+          h('div', { class: 'progress' }, h('span', null, minutes(Math.min(u.effectiveSec, r.targetSec))), track, h('span', null, minutes(r.targetSec))),
+        ),
+        statusBadge(k, t),
+      );
+    });
+
+    return h('div', { class: 'rec-guild' },
+      h('div', { class: 'row' },
+        avatar({ url: g.iconUrl, name: g.name, size: 'sm', square: true }),
+        h('div', { class: 'row-main' },
+          h('div', { class: 'row-title' }, g.name),
+          h('div', { class: 'row-sub' }, `已錄 ${days}・${done}/${r.users.length} 人錄滿・${r.folder}`),
+        ),
+        statusBadge(kind, text),
+        stopBtn,
+      ),
+      !r.attached ? h('div', { class: 'hint' }, 'Bot 不在語音頻道，回到頻道後會接著錄。') : null,
+      r.attached && !g.recordingPersistent ? h('div', { class: 'hint' }, '這個頻道沒設自動加入，Bot 重新啟動後不會自己回來錄。') : null,
+      rows.length ? h('div', { class: 'rows' }, rows) : h('div', { class: 'hint' }, '還沒有錄到任何人。'),
+    );
   }
 
   // 自動加入的目標在這個伺服器時，離開或換頻道後約 10 秒會被拉回目標頻道
