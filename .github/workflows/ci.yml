@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       # 只有 ESLint 這類開發工具；正式映像不跑 npm ci（面板執行時沒有 npm 依賴）
       - run: npm ci
