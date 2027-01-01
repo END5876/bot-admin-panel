@@ -1,5 +1,5 @@
 # 基底映像固定到 digest，每次建置內容一致；新版由 Dependabot 每月開 PR 更新
-FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 WORKDIR /app
 ENV NODE_ENV=production
 # 沒有任何 npm 依賴（只用 Node 內建模組），不需要 npm ci
